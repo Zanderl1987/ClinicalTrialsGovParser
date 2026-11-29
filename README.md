@@ -203,6 +203,16 @@ pytest tests/ -v -k "Integration"
 
 Note: some environments may receive 403 from clinicaltrials.gov.
 
+## Databricks notebook
+
+`notebooks/databricks/ctgov_lakehouse.py` is an exploratory analysis of every interventional trial
+(~460K), built as a Databricks lakehouse: a Unity Catalog volume, bronze/silver/gold Delta tables,
+Spark SQL, Plotly charts, a Spark ML model of early stopping logged to MLflow, and a change-data-feed
+MERGE/RESTORE demo. It reads a committed snapshot (`notebooks/databricks/snapshot/`) because
+Databricks Free Edition cannot reach clinicaltrials.gov. Refresh the snapshot with
+`python notebooks/databricks/export_snapshot.py` after rebuilding `analysis/trial_stopping/`.
+Open it from a Databricks Git folder and run it on Serverless compute.
+
 ## Project structure
 
 ```
