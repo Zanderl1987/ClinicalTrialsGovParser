@@ -527,7 +527,7 @@ nm = ps.pivot(index="sponsor_class", columns="phase_group", values="n").reindex(
 zm = zm.where(nm >= 30)
 keep = zm.notna().any(axis=1)
 zm, nm, SPONS = zm[keep], nm[keep], [sp for sp, k in zip(SPONS, keep) if k]
-txt = np.where(zm.notna(), zm.map(lambda v: f"{v:.0%}" if pd.notna(v) else ""), "")
+txt = np.where(zm.notna(), zm.apply(lambda col: col.map(lambda v: f"{v:.0%}" if pd.notna(v) else "")), "")
 fig = go.Figure(go.Heatmap(z=zm.to_numpy(), x=PHASES, y=[SPONSOR_LABEL[s] for s in SPONS], text=txt,
                            texttemplate="%{text}", colorscale=[[0, "#f0efec"], [0.5, "#f3a9a8"], [1, "#a8292a"]],
                            customdata=nm.to_numpy(), colorbar=dict(title="stopped", tickformat=".0%"),
