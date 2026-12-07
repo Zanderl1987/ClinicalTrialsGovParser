@@ -180,6 +180,57 @@ def tiles(items):
     html(f"<div style='display:flex;flex-wrap:wrap;gap:12px;font-family:system-ui,sans-serif'>{cells}</div>")
 
 
+# ---- Tufte sparkline tables: word-sized lines inside a table, numbers beside them ----
+GLANCE_CSS = (
+    "<style>.gl{font-family:system-ui,-apple-system,'Segoe UI',sans-serif;font-size:13px;color:" + INK + ";"
+    "border-collapse:collapse;font-variant-numeric:tabular-nums;margin:4px 0 12px}"
+    ".gl th{font-weight:600;color:" + INK2 + ";text-align:right;padding:4px 0 4px 18px;"
+    "border-bottom:1px solid " + AXIS + "}"
+    ".gl td{text-align:right;padding:3px 0 3px 18px;vertical-align:middle}"
+    ".gl th:first-child,.gl td:first-child{text-align:left;padding-left:0}"
+    ".gl td.sp{padding-left:14px}.gl .mut{color:" + MUTED + "}"
+    ".gl tr.grp td{padding-top:10px;font-weight:600;color:" + INK2 + ";text-align:left}"
+    ".glcap{font-family:system-ui,sans-serif;font-size:12px;color:" + INK2 + ";margin:0 0 4px}</style>")
+
+
+def spark_svg(values, w=130, h=22, color=MUTED, accent=None):
+    """A sparkline: the series as a thin line, the middle half of its values as a faint band (the
+    'normal range'), and the latest value as a dot. No axes: the table cells beside it carry the numbers."""
+    v = np.asarray(values, dtype=float)
+    v = v[np.isfinite(v)]
+    if len(v) < 2:
+        return ""
+    lo, hi = float(v.min()), float(v.max())
+    span = (hi - lo) or 1.0
+
+    def y(val):
+        return h - 2.5 - (val - lo) / span * (h - 5)
+
+    xs = np.linspace(1.5, w - 3.5, len(v))
+    q1, q3 = np.percentile(v, [25, 75])
+    pts = " ".join(f"{a:.1f},{y(b):.1f}" for a, b in zip(xs, v))
+    return (f'<svg width="{w}" height="{h}" viewBox="0 0 {w} {h}" style="vertical-align:middle">'
+            f'<rect x="0" y="{y(q3):.1f}" width="{w}" height="{max(y(q1) - y(q3), 0.5):.1f}" '
+            f'fill="{GRID}" opacity="0.7"/>'
+            f'<polyline points="{pts}" fill="none" stroke="{color}" stroke-width="1.2" stroke-linejoin="round"/>'
+            f'<circle cx="{xs[-1]:.1f}" cy="{y(v[-1]):.1f}" r="2.3" fill="{accent or PALETTE[0]}"/></svg>')
+
+
+def glance(headers, rows, caption=None):
+    """Render a sparkline table. rows: lists of cell HTML; a row given as a plain string is a group label."""
+    body = "".join(f'<tr class="grp"><td colspan="{len(headers)}">{r}</td></tr>' if isinstance(r, str)
+                   else "<tr>" + "".join(f'<td class="sp">{c}</td>' if str(c).startswith("<svg") else f"<td>{c}</td>"
+                                         for c in r) + "</tr>" for r in rows)
+    cap = f'<div class="glcap">{caption}</div>' if caption else ""
+    html(GLANCE_CSS + cap + '<table class="gl"><tr>' + "".join(f"<th>{x}</th>" for x in headers) + "</tr>"
+         + body + "</table>")
+
+
+def pct_cell(x, digits=0):
+    """A signed percent change in text ink: the sign carries direction, so color is not needed."""
+    return "&ndash;" if x is None or not np.isfinite(x) else f"{x:+.{digits}%}"
+
+
 def wilson(k, n, z=1.96):
     """95% Wilson interval for a proportion; works on numpy arrays."""
     k, n = np.asarray(k, float), np.asarray(n, float)
@@ -358,6 +409,24 @@ for yr, txt, ypos in [(2005, "2005: journals require registration", 1.0), (2007,
                        font=dict(size=11, color=INK2), xshift=4, bgcolor=SURFACE)
 fig.update_layout(title="Trials registered per year, by who sponsors them", hovermode="x unified")
 show(fig, height=460, subtitle="2026 is a partial year and left out.")
+
+# COMMAND ----------
+
+# A stacked area makes every band but the bottom one hard to read, because each sits on a moving floor.
+# The same counts as a sparkline table give every sponsor its own baseline.
+yr_wide = by_year.pivot_table(index="reg_year", columns="sponsor", values="trials", aggfunc="sum").fillna(0)
+yr_wide["All sponsors"] = yr_wide.sum(axis=1)
+last_yr = yr_wide.index.max()
+rows_ = []
+by_size = yr_wide.drop(columns="All sponsors").loc[last_yr].sort_values(ascending=False).index
+for sp_ in ["All sponsors", *by_size]:
+    s = yr_wide[sp_]
+    rows_.append([sp_ if sp_ != "All sponsors" else "<b>All sponsors</b>", spark_svg(s.values),
+                  f"{s.loc[last_yr]:,.0f}",
+                  f"{s.loc[last_yr] / yr_wide.loc[last_yr, 'All sponsors']:.1%}",
+                  pct_cell(s.loc[last_yr] / s.loc[2015] - 1) if s.loc[2015] else "&ndash;", f"{s.idxmax()}"])
+glance(["Sponsor", f"Registrations per year, {yr_wide.index.min()} to {last_yr}", f"{last_yr}", "Share",
+        "vs 2015", "Peak year"], rows_, caption="Interventional trials by year registered.")
 
 # COMMAND ----------
 
@@ -582,16 +651,22 @@ sites = sql("""
 SITE_ORDER = ["1", "2-5", "6-20", "21-100", "100+"]
 sites = sites.set_index("sites").reindex(SITE_ORDER).reset_index()
 lo, hi = wilson(sites["stop_rate"] * sites["n"], sites["n"])
-fig = make_subplots(specs=[[{"secondary_y": True}]])
-fig.add_bar(x=sites["sites"], y=sites["n"], name="trials", marker_color=SEQ[1], hovertemplate="%{x} sites: %{y:,} trials<extra></extra>")
-fig.add_scatter(x=sites["sites"], y=sites["stop_rate"], name="stop rate", mode="lines+markers", line_color=NEG,
-                error_y=dict(type="data", symmetric=False, array=hi - sites["stop_rate"], arrayminus=sites["stop_rate"] - lo),
-                hovertemplate="%{x} sites: %{y:.1%} stopped<extra></extra>", secondary_y=True)
-fig.update_yaxes(title="trials", secondary_y=False)
-fig.update_yaxes(title="stop rate", tickformat=".0%", range=[0, 0.25], secondary_y=True, showgrid=False)
+# Two panels on one x axis rather than two y scales on one plot: a dual axis invites reading the
+# crossing of the bar tops and the line as meaningful, and its scales are arbitrary.
+fig = make_subplots(rows=1, cols=2, shared_xaxes=True, horizontal_spacing=0.1,
+                    subplot_titles=["Trials, by number of sites", "Share stopped, with 95% interval"])
+fig.add_bar(x=sites["sites"], y=sites["n"], marker_color=SEQ[3], showlegend=False,
+            text=[f"{v:,.0f}" for v in sites["n"]], textposition="outside", textfont=dict(color=INK2, size=11),
+            hovertemplate="%{x} sites: %{y:,} trials<extra></extra>", row=1, col=1)
+fig.add_scatter(x=sites["sites"], y=sites["stop_rate"], mode="markers", marker=dict(color=NEG, size=10),
+                showlegend=False,
+                error_y=dict(type="data", symmetric=False, array=hi - sites["stop_rate"],
+                             arrayminus=sites["stop_rate"] - lo, color=NEG, thickness=1.5, width=0),
+                hovertemplate="%{x} sites: %{y:.1%} stopped<extra></extra>", row=1, col=2)
+fig.update_yaxes(title="trials", row=1, col=1, rangemode="tozero")
+fig.update_yaxes(title="stop rate", tickformat=".0%", range=[0, 0.25], row=1, col=2)
 fig.update_xaxes(title="number of sites listed")
-fig.update_layout(title="Most trials run at one site; only the largest stop less often",
-                  legend=dict(orientation="h", x=0, xanchor="left", y=1.02, yanchor="bottom"))
+fig.update_layout(title="Most trials run at one site; only the largest stop less often")
 show(fig, height=420, subtitle="Clean cohort. Caveat: the site list is the latest one, so a trial that stopped before opening sites lists fewer.")
 
 # COMMAND ----------
